@@ -7,181 +7,282 @@ This is software-in-the-loop evidence. It shows the control logic does what the 
 | Requirement | Result |
 |---|---|
 | REQ-01 Start | pass |
-| REQ-02 Steady state | pass |
-| REQ-03 Load steps | pass |
-| REQ-04 Full-load swing | pass |
-| REQ-05 Overload | pass |
-| REQ-06 Supply sag | pass |
-| REQ-07 Stuck valve | pass |
-| REQ-08 Overspeed trip | pass |
-| REQ-09 Tachometer loss | pass |
-| REQ-10 Tachometer noise | pass |
-| REQ-11 Tachometer reading low | pass |
-| REQ-12 Stop and e-stop | pass |
-| REQ-13 Robustness | pass |
-| REQ-14 Timer wrap | pass |
-| REQ-15 Band placement | pass |
+| REQ-02 Steady load, HOLD | pass |
+| REQ-03 Steady load, ECONOMY | pass |
+| REQ-04 Load steps | pass |
+| REQ-05 Full-load swing | pass |
+| REQ-06 Symmetric admission | pass |
+| REQ-07 No hunting, HOLD | pass |
+| REQ-08 Bounded pulsing, ECONOMY | pass |
+| REQ-09 Valve fails closed | pass |
+| REQ-10 Valve stuck open | pass |
+| REQ-11 Steam pressure sag | pass |
+| REQ-12 Wet steam | pass |
+| REQ-13 Overspeed trip | pass |
+| REQ-14 Speed signal lost | pass |
+| REQ-15 Speed signal noise | pass |
+| REQ-16 Speed signal reading low | pass |
+| REQ-17 Stop and e-stop | pass |
+| REQ-18 Robustness | pass |
+| REQ-19 Timer wrap | pass |
+| REQ-20 Speed target | pass |
 
 ## REQ-01 Start
 
-From standstill the turbine reaches RUN within 20 s with no more than 2 % overshoot. No load is connected before RUN; all are connected within 2 s after.
+From standstill the turbine reaches RUN within 90 s on the opposed pair of nozzles, without leaving the band at the top. No load is connected before RUN; all are connected within 2 s after.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
-| time from run request to RUN | 14 s | <= 20 | pass |
-| overshoot above target | 255 rpm | <= 400 | pass |
+| time from run request to RUN | 63.1 s | <= 90 | pass |
+| highest speed | 23,405 rpm | <= 24000 | pass |
+| run-up used only the opposed pair (BOTTOM + TOP) | 1 | = 1 | pass |
 | loads connected before RUN | 0 | = 0 | pass |
-| time from RUN to all loads connected | 1.65 s | <= 2 | pass |
+| time from RUN to all loads connected | 1 s | <= 2 | pass |
 | faults | 0 | = 0 | pass |
 
 ![Start from standstill into full load](img/cold_start.png)
 
 *Start from standstill into full rated load.*
 
-## REQ-02 Steady state
+## REQ-02 Steady load, HOLD
 
-At any constant load from 0 to 100 % of rating, mean speed is within 20 rpm (0.1 %) of target and peak-to-peak ripple is under 50 rpm.
-
-| Measured | Value | Limit | |
-|---|---|---|---|
-| worst mean speed error, 0-100 % load | 0.334 rpm | <= 20 | pass |
-| worst peak-to-peak ripple, 0-100 % load | 0.918 rpm | <= 50 | pass |
-
-## REQ-03 Load steps
-
-For load steps of up to 50 % of rating in either direction, speed stays within 200 rpm (1 %) of target and is back within 50 rpm in 1.5 s. No load is shed.
+At any constant load from 0 to 100 % of rating, HOLD keeps speed within 50 rpm of target and does not operate a valve.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
-| largest speed deviation | 65.1 rpm | <= 200 | pass |
-| time to return within 50 rpm | 0.158 s | <= 1.5 | pass |
+| largest speed deviation, 0-100 % load | 1.82 rpm | <= 50 | pass |
+| valve operations in 5 x 60 s of steady load | 0 | = 0 | pass |
+
+![HOLD at a steady 1.5 kW: two nozzles, ballast takes the rest](img/hold_50.png)
+
+## REQ-03 Steady load, ECONOMY
+
+At any constant load, ECONOMY keeps speed between its two turn-round points, pulses no more often than once per 25 s, sends nothing to the ballast, and uses at least 25 % less steam than HOLD at half load.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| largest speed deviation, 0-100 % load | 646 rpm | <= 660 | pass |
+| shortest time between pulses | 33.8 s | >= 25 | pass |
+| energy sent to the ballast | 0 J | <= 1 | pass |
+| steam saved against HOLD at 50 % load | 30.9 % | >= 25 | pass |
+| steam saved against HOLD at no load | 85.8 % | >= 70 | pass |
+| smallest steam saving at any tested load | 7.41 % | >= 0 | pass |
+
+![ECONOMY at a steady 1.5 kW: the second nozzle pulses](img/economy_50.png)
+
+## REQ-04 Load steps
+
+Load steps across every stage boundary keep speed inside the band under both policies, with HOLD within 100 rpm, no load shed, and no more valve operations than the steps themselves require.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| HOLD: largest speed deviation | 48.4 rpm | <= 100 | pass |
+| HOLD: valve operations for 5 load steps | 7 | <= 8 | pass |
+| ECONOMY: largest speed deviation | 637 rpm | <= 660 | pass |
+| ECONOMY: valve operations for 5 load steps | 7 | <= 8 | pass |
+| fewest loads connected, either policy | 4 | = 4 | pass |
 | faults | 0 | = 0 | pass |
+
+![Load steps across every stage boundary, HOLD](img/load_steps_hold.png)
+
+*Load steps across every stage boundary.*
+
+![The same load steps, ECONOMY](img/load_steps_economy.png)
+
+*Load steps across every stage boundary.*
+
+## REQ-05 Full-load swing
+
+Removing or applying the full rated load in one step keeps speed inside the band without a trip.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| HOLD: largest speed deviation | 64.6 rpm | <= 150 | pass |
+| ECONOMY: largest speed deviation | 638 rpm | <= 660 | pass |
+| highest speed, either policy | 23,638 rpm | <= 24000 | pass |
+| faults | 0 | = 0 | pass |
+
+![Full load removed at 5 s and reapplied at 15 s, HOLD](img/full_load_swing_hold.png)
+
+*Full rated load removed at 5 s and reapplied at 15 s.*
+
+## REQ-06 Symmetric admission
+
+In steady running the open nozzles are always one of the symmetric patterns. Changes are make-before-break: the turbine is never on fewer nozzles than either pattern, and a transitional set lasts under 0.5 s.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| steady-state samples with a symmetric set of nozzles open | 1 | = 1 | pass |
+| longest time on a transitional (asymmetric) set | 0.041 s | <= 0.5 | pass |
+| fewest nozzles open during any 2 <-> 3 change | 2 | >= 1.95 | pass |
+| most nozzles open at once | 4 | <= 4 | pass |
+
+![The three stages](img/patterns.png)
+
+## REQ-07 No hunting, HOLD
+
+A load that crosses a stage boundary every 4 s causes at most 12 valve operations in 400 s, with the lockout taking over. A steady load causes none.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| valve operations, flickering load, 400 s | 8 | <= 12 | pass |
+| of which in the second 200 s | 2 | <= 3 | pass |
+| lockout warning raised | 1 | = 1 | pass |
+| largest speed deviation, flickering load | 5.81 rpm | <= 100 | pass |
+| valve operations, steady 1.5 kW, 400 s | 0 | = 0 | pass |
+| naive speed-chasing governor, same flickering load: valve operations | 406 | >= 100 | pass |
+| naive speed-chasing governor, steady 1.5 kW: valve operations | 641 | >= 100 | pass |
+
+![Hunting](img/hunting.png)
+
+## REQ-08 Bounded pulsing, ECONOMY
+
+Under the same flickering load ECONOMY stays within its valve budget, because valves move only at the turn-round speeds. With the budget cut to 30 operations per hour it stops pulsing and the ballast holds the ceiling.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| flickering load: largest speed deviation | 615 rpm | <= 660 | pass |
+| flickering load: valve operations in 400 s (budget allows 12 + 26) | 16 | <= 38 | pass |
+| flickering load: mean time between pulses | 27.2 s | >= 15 | pass |
+| small budget: valve operations in 600 s (budget allows 6 + 5) | 8 | <= 11 | pass |
+| small budget: warning raised | 1 | = 1 | pass |
+| small budget: highest speed (ballast ceiling holds) | 23,768 rpm | <= 24000 | pass |
+| faults | 0 | = 0 | pass |
+
+![ECONOMY with the valve budget cut to 30 operations per hour](img/budget_exhausted.png)
+
+*2.55 kW with the valve budget cut to 30 operations per hour.*
+
+## REQ-09 Valve fails closed
+
+A nozzle valve that does not open is detected within 0.6 s and designed around with the best remaining pattern. No trip, no load shed.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| LEFT failed: time from command to degraded warning | 0.474 s | <= 0.6 | pass |
+| LEFT failed: fallback is BOTTOM + TOP + RIGHT | 1 | = 1 | pass |
+| TOP failed: fallback is LEFT + RIGHT | 1 | = 1 | pass |
+| largest speed deviation, either case | 50.8 rpm | <= 1000 | pass |
 | fewest loads connected | 4 | = 4 | pass |
-
-![Load steps of 50 % of rating](img/load_steps.png)
-
-*Load steps of 50 % of rating, both directions.*
-
-## REQ-04 Full-load swing
-
-Removing or applying the full rated load in one step keeps speed inside the band (20,000 +/- 1,500 rpm) without a trip, and back within 50 rpm in 2 s.
-
-| Measured | Value | Limit | |
-|---|---|---|---|
-| largest speed deviation | 144 rpm | <= 1500 | pass |
-| time to return within 50 rpm | 0.877 s | <= 2 | pass |
 | faults | 0 | = 0 | pass |
 
-![Full load removed at 2 s, reapplied at 7 s](img/full_load_swing.png)
+![LEFT valve stops opening; full load asked for at 5 s](img/valve_left_fails_closed.png)
 
-*Full rated load removed at 2 s and reapplied at 7 s.*
+*LEFT stops opening at 2 s; full load asked for at 5 s.*
 
-## REQ-05 Overload
+## REQ-10 Valve stuck open
 
-When demand exceeds what the air supply can deliver, the lowest-priority branches are shed within 2 s and speed stays inside the band. The highest-priority branch stays connected. Shed branches return within 10 s of capacity returning, without contactor chatter.
+A nozzle valve that does not close trips the turbine within 0.5 s and closes the main stop valve.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
-| largest speed deviation | 434 rpm | <= 1500 | pass |
-| time from overload to first shed | 1.64 s | <= 2 | pass |
-| highest-priority branch stayed connected (min of bit 0) | 1 | = 1 | pass |
-| time from end of overload to all loads back | 3 s | <= 10 | pass |
-| contactor operations | 2 | <= 4 | pass |
+| fault raised is VALVE_STUCK_OPEN | 16 | = 16 | pass |
+| time from close command to trip | 0.35 s | <= 0.5 | pass |
+| main stop valve command at trip | 0 | = 0 | pass |
+| highest speed | 23,003 rpm | <= 24000 | pass |
+
+![RIGHT valve will not close when load falls at 5 s](img/valve_stuck_open.png)
+
+*RIGHT will not close from 2 s; load falls at 5 s.*
+
+## REQ-11 Steam pressure sag
+
+As boiler pressure falls each nozzle is worth less. At part load the scheduler adds a nozzle unprompted and removes it when pressure recovers. At full load it sheds by priority, stays in the band, and reconnects within 15 s of recovery.
+
+| Measured | Value | Limit | |
+|---|---|---|---|
+| part load: stage before the sag | 2 | = 2 | pass |
+| part load: stage at low pressure (third nozzle added unprompted) | 3 | = 3 | pass |
+| part load: stage after recovery | 2 | = 2 | pass |
+| part load: fewest loads connected | 4 | = 4 | pass |
+| part load: largest speed deviation | 12.7 rpm | <= 150 | pass |
+| full load: largest speed deviation | 516 rpm | <= 1000 | pass |
+| full load: highest-priority branch stayed connected (min of bit 0) | 1 | = 1 | pass |
+| full load: time from recovery to all loads back | 2.14 s | <= 15 | pass |
 | faults | 0 | = 0 | pass |
 
-![Demand at 150 % of rating from 3 s to 18 s](img/overload.png)
+![Boiler pressure falls to 6.5 bar at 1.6 kW](img/steam_sag_part_load.png)
 
-*Demand rises to 150 % of rating at 3 s, back to 100 % at 18 s.*
+*Boiler falls from 10 to 6.5 bar abs at 1.6 kW, then recovers.*
 
-## REQ-06 Supply sag
+![Boiler pressure falls to 7 bar at full load](img/steam_sag_full_load.png)
 
-If supply pressure falls to 4.5 bar abs under full load, speed stays inside the band by shedding load, a warning is raised, and all loads return within 15 s of the supply recovering.
+*Boiler falls from 10 to 7 bar abs at full load, then recovers.*
 
-| Measured | Value | Limit | |
-|---|---|---|---|
-| largest speed deviation | 513 rpm | <= 1500 | pass |
-| highest-priority branch stayed connected (min of bit 0) | 1 | = 1 | pass |
-| supply-low warning raised while low | 1 | = 1 | pass |
-| time from supply recovery to all loads back | 6 s | <= 15 | pass |
-| faults | 0 | = 0 | pass |
+## REQ-12 Wet steam
 
-![Supply falls to 4.5 bar abs at full load](img/supply_sag.png)
-
-*Supply falls from 8 to 4.5 bar abs under full load, recovers at 18 s.*
-
-## REQ-07 Stuck valve
-
-If the control valve seizes open and the load is then removed, the dump resistor holds speed below the overspeed threshold and the valve monitor trips the turbine within 1 s.
+Steam with less than 5 K of superheat is not admitted at start. Steam that cools while running raises a warning.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
-| fault raised is VALVE_STUCK | 16 | = 16 | pass |
-| time from load rejection to trip | 0.429 s | <= 1 | pass |
-| peak speed | 20,726 rpm | <= 22999 | pass |
-| final state is FAULT | 5 | = 5 | pass |
+| wet start: state stays STANDBY | 1 | = 1 | pass |
+| wet start: any nozzle or stop valve opened | 0 | = 0 | pass |
+| wet start: not-ready warning raised | 1 | = 1 | pass |
+| cooling steam: wet-steam warning raised | 1 | = 1 | pass |
+| cooling steam: largest speed deviation | 607 rpm | <= 1000 | pass |
+| cooling steam: faults | 0 | = 0 | pass |
 
-![Valve seizes open at 1 s, load removed at 2 s](img/stuck_valve.png)
+![Steam cools from 200 to 178 deg C while running](img/steam_cools.png)
 
-*Valve seizes at its full-load opening, then all load is removed at 2 s.*
+*Steam temperature falls from 200 C to 178 C while running.*
 
-## REQ-08 Overspeed trip
+## REQ-13 Overspeed trip
 
-With the other layers disabled, the overspeed trip closes both valves, drops the loads and applies the dump resistor within 15 ms of true speed reaching 23,000 rpm, and speed peaks less than 100 rpm above that.
+With three nozzles seized open, the ballast open-circuit, and the valve monitor and voltage cross-check disabled, the overspeed trip closes the main stop valve within 25 ms of true speed reaching 25,300 rpm and speed peaks less than 150 rpm above that.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
 | fault raised is OVERSPEED | 1 | = 1 | pass |
-| delay from true speed crossing trip to outputs tripped | 8 ms | <= 15 | pass |
-| peak speed above trip threshold | 10.5 rpm | <= 100 | pass |
-| shutoff valve command at trip | 0 | = 0 | pass |
-| control valve command at trip | 0 | = 0 | pass |
-| dump duty at trip | 1 | = 1 | pass |
+| delay from true speed crossing trip to outputs tripped | 14 ms | <= 25 | pass |
+| peak speed above trip threshold | 33.9 rpm | <= 150 | pass |
+| main stop valve command at trip | 0 | = 0 | pass |
+| nozzle valve commands at trip | 0 | = 0 | pass |
 | loads connected at trip | 0 | = 0 | pass |
 
-![Same event, overspeed trip acting alone](img/overspeed_trip.png)
+![Overspeed trip acting alone](img/overspeed_trip.png)
 
-*As stuck_valve, with dump resistor and valve monitor disabled.*
+*Three nozzles seized open, ballast open-circuit, valve monitor and voltage cross-check off; load removed at 2 s.*
 
-## REQ-09 Tachometer loss
+## REQ-14 Speed signal lost
 
-Loss of the tachometer signal trips the turbine within 60 ms. The fault cannot be reset while speed is unknown and the hold time has not elapsed.
+Loss of the generator frequency signal trips the turbine within 60 ms. The fault cannot be reset while speed is unknown and the hold time has not elapsed.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
 | fault raised is TACH_LOSS | 2 | = 2 | pass |
-| time from last edge to trip | 48 ms | <= 60 | pass |
-| peak speed | 20,015 rpm | <= 20200 | pass |
+| time from last edge to trip | 51 ms | <= 60 | pass |
+| highest speed | 23,005 rpm | <= 23200 | pass |
 | still latched after early reset attempt | 5 | = 5 | pass |
 
-## REQ-10 Tachometer noise
+## REQ-15 Speed signal noise
 
-5 false edges per second and 1 % missing edges cause no fault, no shed and less than 100 rpm deviation. Noise an order of magnitude worse ends in a trip, never in a speed excursion.
+5 false edges per second and 1 % missing edges cause no fault, no valve operation and less than 100 rpm deviation. Noise thirty times worse ends in a trip, never in a speed excursion.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
 | faults at 5 false edges/s, 1 % missing | 0 | = 0 | pass |
-| true speed deviation under that noise | 8.59 rpm | <= 100 | pass |
-| fewest loads connected under that noise | 4 | = 4 | pass |
-| final state at 60 false edges/s is FAULT | 5 | = 5 | pass |
-| peak true speed at 60 false edges/s | 20,000 rpm | <= 21500 | pass |
+| true speed deviation under that noise | 7.56 rpm | <= 100 | pass |
+| valve operations under that noise | 0 | = 0 | pass |
+| final state at 150 false edges/s is FAULT | 5 | = 5 | pass |
+| highest true speed at 150 false edges/s | 22,998 rpm | <= 24000 | pass |
 
-## REQ-11 Tachometer reading low
+## REQ-16 Speed signal reading low
 
-A tachometer that consistently reads half speed is caught by the generator-voltage cross-check within 0.5 s, before true speed leaves the band.
+A frequency signal that consistently reads half speed is caught by the generator-voltage cross-check within 0.5 s, before true speed leaves the band.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
 | fault raised is SPEED_MISMATCH | 512 | = 512 | pass |
-| time to trip | 0.219 s | <= 0.5 | pass |
-| peak true speed | 20,143 rpm | <= 21500 | pass |
+| time to trip | 0.248 s | <= 0.5 | pass |
+| highest true speed | 23,027 rpm | <= 24000 | pass |
 
-![Tachometer reads half speed from 2 s](img/tach_half_rate.png)
+![Frequency signal reads half speed from 2 s](img/speed_signal_half.png)
 
-*From 2 s every other tachometer edge is lost (reads half speed).*
+*From 2 s the detector fires on every other zero-crossing (reads half speed).*
 
-## REQ-12 Stop and e-stop
+## REQ-17 Stop and e-stop
 
-A stop request or e-stop closes both valves and drops the loads in the same control period. An e-stop stays latched until reset at standstill.
+A stop request or e-stop closes every steam valve and drops the loads in the same control period. An e-stop stays latched until reset at standstill.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
@@ -192,56 +293,83 @@ A stop request or e-stop closes both valves and drops the loads in the same cont
 | e-stop: still FAULT after reset while turning | 5 | = 5 | pass |
 | e-stop: STANDBY after reset at standstill | 1 | = 1 | pass |
 
-## REQ-13 Robustness
+## REQ-18 Robustness
 
-With no retuning, the REQ-03 limits hold across 50 random plants (momentum transfer +/-15 %, inertia +/-30 %, valve lag x0.5 to x2, plenum volume +/-50 %, drag +/-50 %, and others) and the full-load swing stays within 400 rpm and settles in 3 s. The loop still settles with both speed-loop gains halved or doubled.
+With no retuning, both policies keep the load-step sequence inside the band on 30 random plants (momentum transfer +/-13 %, nozzle velocity +/-5 %, inertia +/-30 %, valve stroke x0.5 to x2.5, drag +/-50 %, line droop x0 to x2.5 and others), with no hunting, no fault and no load shed.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
-| worst deviation on 50 % steps, 50 plants | 113 rpm | <= 200 | pass |
-| worst settling on 50 % steps, 50 plants | 0.831 s | <= 1.5 | pass |
-| worst deviation on full-load swing, 50 plants | 225 rpm | <= 400 | pass |
-| worst settling on full-load swing, 50 plants | 1.87 s | <= 3 | pass |
+| HOLD: worst speed deviation, 30 plants | 62.2 rpm | <= 300 | pass |
+| HOLD: most valve operations in the 5-step sequence | 8 | <= 10 | pass |
+| ECONOMY: worst speed deviation, 30 plants | 821 rpm | <= 1000 | pass |
+| ECONOMY: most valve operations in the 5-step sequence | 10 | <= 12 | pass |
 | plants with a fault or a shed load | 0 | = 0 | pass |
-| worst settling with speed-loop gains x0.5 and x2, 15 plants each | 2.86 s | <= 4 | pass |
 
-![Full-load swing across 50 random plants](img/robustness.png)
+![Robustness](img/robustness.png)
 
-## REQ-14 Timer wrap
+## REQ-19 Timer wrap
 
 Speed measurement and control are unaffected when the 32-bit microsecond timer wraps.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
+| timer wrapped during the run | 1 | = 1 | pass |
 | faults | 0 | = 0 | pass |
-| difference in worst deviation against a run without the wrap | 0 rpm | <= 5 | pass |
-| largest step in measured speed between control periods | 1.69 rpm | <= 50 | pass |
+| difference in worst deviation against a run without the wrap | 0 rpm | <= 10 | pass |
+| largest step in measured speed between control periods | 0.811 rpm | <= 50 | pass |
 
-## REQ-15 Band placement
+## REQ-20 Speed target
 
-For plenum pressures from 3.0 to 7.0 bar abs (about half load upward), net efficiency at the target speed is at least 97 % of the peak at that pressure, and at least 94 % anywhere inside the band.
+The target speed gives at least 90 % of the model's peak efficiency while keeping disc stress at the trip speed under half of yield, and three nozzles carry the rated load with 4 to 15 % in reserve.
 
 | Measured | Value | Limit | |
 |---|---|---|---|
-| efficiency at target speed as a share of the peak, 3.0-7.0 bar | 98 % | >= 97 | pass |
-| lowest efficiency anywhere in the band as a share of the peak | 94.7 % | >= 94 | pass |
+| net efficiency at target as a share of the model's peak | 93.6 % | >= 90 | pass |
+| disc stress at the trip speed as a share of yield | 45 % | <= 50 | pass |
+| speed margin from trip to disc yield | 49 % | >= 40 | pass |
+| rated load as a share of 3-nozzle capacity (reserve is the remainder) | 92.6 % | >= 85 | pass |
+| rated load as a share of 3-nozzle capacity | 92.6 % | <= 96 | pass |
 
-![Efficiency against speed](img/efficiency_map.png)
+![Speed target](img/sizing.png)
 
-## Benchmark: what the controller is for
+## Characterisation: HOLD against ECONOMY
 
-Not a requirement, but the reason the project exists. The four load branches are switched at random for 90 s. In one run the ECU is in control. In the other the valve is fixed at the opening that gives 20,000 rpm at full load and nothing else is done.
+Not a requirement. Each policy is run at 17 steady loads from zero to rating. ECONOMY is run here with the valve budget lifted, to show what the rotor alone would ask for; with the default budget of 240 operations an hour the two loads above it are throttled and the ballast takes the remainder.
+
+![Policy sweep](img/policy_sweep.png)
+
+| Load, W | HOLD steam, g/s | ECONOMY steam, g/s | Saved | ECONOMY valve operations per hour | HOLD ballast, W |
+|---|---|---|---|---|---|
+| 0 | 13.8 | 2.0 | 86 % | 57 | 1062 |
+| 188 | 13.8 | 4.0 | 71 % | 96 | 875 |
+| 375 | 13.8 | 6.1 | 56 % | 115 | 687 |
+| 562 | 13.8 | 8.2 | 41 % | 113 | 500 |
+| 750 | 13.8 | 10.3 | 26 % | 89 | 312 |
+| 938 | 27.4 | 12.4 | 55 % | 43 | 1269 |
+| 1125 | 27.4 | 14.5 | 47 % | 23 | 1081 |
+| 1312 | 27.4 | 16.7 | 39 % | 76 | 894 |
+| 1500 | 27.4 | 18.9 | 31 % | 106 | 706 |
+| 1688 | 27.4 | 21.1 | 23 % | 113 | 519 |
+| 1875 | 27.4 | 23.4 | 15 % | 94 | 331 |
+| 2062 | 27.4 | 25.6 | 6 % | 50 | 144 |
+| 2250 | 40.4 | 27.8 | 31 % | 43 | 983 |
+| 2438 | 40.4 | 30.2 | 25 % | 217 | 795 |
+| 2625 | 40.4 | 32.6 | 19 % | 307 | 608 |
+| 2812 | 40.4 | 34.9 | 13 % | 313 | 420 |
+| 3000 | 40.4 | 37.4 | 7 % | 230 | 233 |
+
+## Benchmark: three ways of choosing nozzles
+
+Not a requirement. The four load branches are switched at random for ten minutes. The same sequence is run under a naive governor that adds or removes a nozzle whenever speed is 100 rpm off target, and under the ECU with each of its two policies.
 
 ![Benchmark](img/benchmark.png)
 
-| | With the ECU | Fixed valve |
-|---|---|---|
-| Speed range, rpm | 19,935 to 20,059 | 19,849 to 25,786 |
-| Time inside the band | 100.0 % | 10.6 % |
-| Time above the overspeed threshold | 0.0 % | 65.8 % |
-| Bus voltage range, V | 47.8 to 49.7 | 47.6 to 64.0 |
-| Air used, kg | 2.08 | 2.98 |
-| Energy delivered to the loads, Wh | 6.80 | 9.16 |
-| Energy per kg of air, Wh/kg | 3.27 | 3.07 |
-
-The fixed-valve run delivers more energy only because its bus voltage runs high into resistive loads, which is itself a fault from the loads' point of view.
+| | Speed-chasing governor | ECU, HOLD | ECU, ECONOMY |
+|---|---|---|---|
+| Valve operations in 10 minutes | 700 | 23 | 24 |
+| Speed range, rpm | 22,721 to 23,239 | 22,939 to 23,013 | 22,377 to 23,715 |
+| Time inside the band | 100 % | 100 % | 100 % |
+| Steam used, kg | 13.70 | 18.97 | 13.59 |
+| Energy delivered to the loads, kWh | 0.302 | 0.302 | 0.302 |
+| Steam per kWh delivered, kg | 45 | 63 | 45 |
+| Energy burnt in the ballast, kWh | 0.000 | 0.120 | 0.000 |

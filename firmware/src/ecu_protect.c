@@ -2,12 +2,16 @@
  * ecu_protect.c - fault monitors.
  *
  * Each monitor returns a fault bit that ecu.c latches. A latched fault closes
- * both valves, drops the loads and applies the dump resistor, whatever the
- * governor wants.
+ * the main stop valve and every nozzle valve, drops the loads and applies
+ * the ballast resistor at full duty, whatever the scheduler wants.
  *
- * This is the software layer of overspeed protection. A rotor that can burst
- * also needs a trip that does not depend on this processor (see
- * docs/design.md, "What this does not protect against").
+ * Overspeed matters more on this machine than on most. The discs are run as
+ * fast as their material sensibly allows, because that is where the turbine
+ * is efficient, and an unloaded rotor with a nozzle open accelerates toward
+ * a speed the discs would not survive. This file is the software layer of
+ * that protection. A rotor that can burst also needs a trip that does not
+ * depend on this processor (see docs/design.md, "What this does not protect
+ * against").
  */
 #include <math.h>
 
@@ -16,32 +20,31 @@
 void ecu_protect_reset(ecu_protect_t *p)
 {
     p->overspeed_count = 0u;
-    p->prs_sensor_ticks = 0u;
-    p->valve_stuck_ticks = 0u;
+    p->steam_sensor_ticks = 0u;
+    p->overpressure_ticks = 0u;
     p->underspeed_ticks = 0u;
     p->mismatch_ticks = 0u;
     p->emf_overspeed_ticks = 0u;
-    p->valve_model = 0.0f;
     p->rpm_emf = 0.0f;
 }
 
 uint32_t ecu_protect_step(ecu_protect_t *p, const ecu_config_t *c,
                           const ecu_tach_t *t, const ecu_inputs_t *in,
                           uint32_t state, uint32_t state_ticks,
-                          float last_valve_cmd, float last_dump_duty)
+                          float last_ballast_duty, uint32_t valves_stuck_open)
 {
     uint32_t faults = 0u;
     uint32_t turning = ((state == (uint32_t)ECU_STATE_SPINUP) ||
                         (state == (uint32_t)ECU_STATE_RUN)) ? 1u : 0u;
-    uint32_t prs_bad;
+    uint32_t steam_bad;
     float emf;
 
     if (in->estop != 0u) {
         faults |= ECU_FAULT_ESTOP;
     }
 
-    /* Overspeed: N consecutive accepted tachometer samples at or above the
-     * trip speed. Active in every state. */
+    /* Overspeed: N consecutive accepted speed samples at or above the trip
+     * speed. Active in every state. */
     if (t->fresh != 0u) {
         p->overspeed_count = (t->rpm_raw >= c->overspeed_trip_rpm) ? (p->overspeed_count + 1u) : 0u;
     }
@@ -49,7 +52,7 @@ uint32_t ecu_protect_step(ecu_protect_t *p, const ecu_config_t *c,
         faults |= ECU_FAULT_OVERSPEED;
     }
 
-    /* Tachometer silence. A rotor above the arming speed cannot stop within
+    /* Speed signal silent. A rotor above the arming speed cannot stop within
      * tach_loss_us, so silence there means the signal is gone, and with it
      * both speed control and overspeed protection. */
     if (((turning != 0u) || (state == (uint32_t)ECU_STATE_SHUTDOWN)) &&
@@ -60,14 +63,16 @@ uint32_t ecu_protect_step(ecu_protect_t *p, const ecu_config_t *c,
         faults |= ECU_FAULT_TACH_NOISE;
     }
 
-    /* Second opinion on speed. A permanent-magnet generator's EMF is
-     * proportional to speed, and EMF = bus voltage + source resistance *
-     * total current. This catches the one tachometer failure the edge logic
-     * cannot see: a signal that is clean and consistent but wrong (for
-     * example every other edge missing, which reads as half speed and would
-     * make the governor drive the rotor to twice the target). It is also a
-     * backup overspeed trip that does not need the tachometer at all. */
-    emf = in->bus_v + c->gen_rs_ohm * (in->load_a + last_dump_duty * in->bus_v / c->dump_r_ohm);
+    /* Second opinion on speed. Speed is measured from the generator's
+     * frequency; the generator's voltage is an independent measure of the
+     * same thing, because a permanent-magnet machine's EMF is proportional
+     * to speed and EMF = bus voltage + source resistance * total current.
+     * This catches the one failure the edge logic cannot see: a frequency
+     * signal that is clean and consistent but wrong (a detector that fires
+     * on every other crossing reads half speed, and the scheduler would then
+     * pile on nozzles). It is also a backup overspeed trip that needs no
+     * frequency signal at all. */
+    emf = in->bus_v + c->gen_rs_ohm * (in->load_a + last_ballast_duty * in->bus_v / c->ballast_r_ohm);
     p->rpm_emf = ecu_lowpass(p->rpm_emf, emf / (c->gen_kt_nm_per_a * ECU_RPM_TO_RADS),
                              c->rpm_filt_tau_s, c->dt_s);
 
@@ -85,25 +90,25 @@ uint32_t ecu_protect_step(ecu_protect_t *p, const ecu_config_t *c,
         faults |= ECU_FAULT_OVERSPEED;
     }
 
-    /* Pressure transducers out of their electrical range (open or shorted). */
-    /* Written as "inside the range" so that a NaN reading also counts as bad. */
-    prs_bad = ((in->plenum_pa >= c->prs_sensor_min_pa) && (in->plenum_pa <= c->prs_sensor_max_pa) &&
-               (in->supply_pa >= c->prs_sensor_min_pa) && (in->supply_pa <= c->prs_sensor_max_pa)) ? 0u : 1u;
-    p->prs_sensor_ticks = (prs_bad != 0u) ? (p->prs_sensor_ticks + 1u) : 0u;
-    if (p->prs_sensor_ticks >= ecu_ms_to_ticks(c, c->prs_sensor_ms)) {
-        faults |= ECU_FAULT_PRESSURE_SENSOR;
+    /* Steam transducers outside their plausible range (open, shorted, NaN).
+     * Written as "inside the range" so that a NaN reading also counts as bad. */
+    steam_bad = ((in->steam_pa >= 0.5e5f) && (in->steam_pa <= 40.0e5f) &&
+                 (in->steam_temp_k >= c->steam_temp_min_k) &&
+                 (in->steam_temp_k <= c->steam_temp_max_k)) ? 0u : 1u;
+    p->steam_sensor_ticks = (steam_bad != 0u) ? (p->steam_sensor_ticks + 1u) : 0u;
+    if (p->steam_sensor_ticks >= ecu_ms_to_ticks(c, c->steam_sensor_ms)) {
+        faults |= ECU_FAULT_STEAM_SENSOR;
     }
 
-    /* Control valve not following its command. The command is passed through
-     * a model of the valve's own lag first, so a fast move is not a fault. */
-    p->valve_model = ecu_lowpass(p->valve_model, last_valve_cmd, c->valve_model_tau_s, c->dt_s);
-    if ((turning != 0u) && (fabsf(p->valve_model - in->valve_fb) > c->valve_stuck_err)) {
-        p->valve_stuck_ticks++;
-    } else {
-        p->valve_stuck_ticks = 0u;
+    /* Chest pressure above what the housing and valves are rated for. */
+    p->overpressure_ticks = (in->steam_pa > c->steam_max_pa) ? (p->overpressure_ticks + 1u) : 0u;
+    if (p->overpressure_ticks >= ecu_ms_to_ticks(c, c->steam_sensor_ms)) {
+        faults |= ECU_FAULT_STEAM_OVERPRESSURE;
     }
-    if (p->valve_stuck_ticks >= ecu_ms_to_ticks(c, c->valve_stuck_ms)) {
-        faults |= ECU_FAULT_VALVE_STUCK;
+
+    /* A nozzle valve that will not close. */
+    if (valves_stuck_open != 0u) {
+        faults |= ECU_FAULT_VALVE_STUCK_OPEN;
     }
 
     /* Start supervision. */
@@ -117,8 +122,8 @@ uint32_t ecu_protect_step(ecu_protect_t *p, const ecu_config_t *c,
         }
     }
 
-    /* Sustained underspeed in RUN: the supply has collapsed and shedding
-     * every load did not help. */
+    /* Sustained underspeed in RUN: the steam supply has collapsed and
+     * shedding every load did not help. */
     if ((state == (uint32_t)ECU_STATE_RUN) && (t->rpm_filt < c->underspeed_rpm)) {
         p->underspeed_ticks++;
     } else {

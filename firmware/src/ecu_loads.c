@@ -1,22 +1,64 @@
 /*
- * ecu_loads.c - load shedding, reconnection and the dump resistor.
+ * ecu_loads.c - the ballast resistor (fine speed trim) and load shedding.
  *
- * The governor keeps speed by adding air. When the load asks for more than
- * the air supply can give, more air is not available and the only way to
- * hold the band is to carry less load. Branches are shed in reverse priority
- * (highest index first) and reconnected in priority order once there is
- * measured spare capacity for them.
+ * Ballast. On/off valves give torque in steps; the ballast resistor on the
+ * DC bus gives the part in between. It is a PWM-switched resistor that the
+ * ECU can load the generator with in one control period, far faster than any
+ * valve. It has three jobs:
+ *   - in HOLD, absorb the surplus of the stage in use, holding speed at the
+ *     target (PI on speed, with the expected surplus fed forward);
+ *   - in ECONOMY, do nothing unless speed climbs past the upper turn-round
+ *     point, where it acts as a ceiling;
+ *   - in every state, catch a load rejection while the valves are still
+ *     closing, and brake the rotor after a trip.
  *
- * Shedding is fast and reconnecting is slow on purpose. If a reconnection
- * has to be undone shortly afterwards, the wait before the next attempt
- * doubles (up to a limit), so a load that cannot be carried is retried less
- * and less often instead of cycling its contactor.
+ * Because the nozzles are choked, the steam a stage uses does not depend on
+ * what the ballast does. Burning the surplus costs nothing extra; the steam
+ * was already spent when the stage was chosen.
+ *
+ * Load shedding. When every available nozzle is open and the load still asks
+ * for more, the only way to hold the band is to carry less. Branches are
+ * shed in reverse priority and reconnected in priority order once there is
+ * measured spare capacity, with a back-off so that a branch that cannot be
+ * carried is retried less and less often.
  */
 #include <math.h>
 
 #include "ecu_private.h"
 
-#define TICKS_SATURATED 0x7FFFFFFFu
+void ecu_ballast_reset(ecu_ballast_t *b)
+{
+    b->integ_w = 0.0f;
+    b->power_dem_w = 0.0f;
+    b->saturated = 0u;
+}
+
+float ecu_ballast_step(ecu_ballast_t *b, const ecu_config_t *c, float rpm, float rpm_setpoint,
+                       float feedforward_w, float bus_v)
+{
+    const float w_err = (rpm - rpm_setpoint) * ECU_RPM_TO_RADS; /* positive: too fast */
+    float p_max, unsat, p;
+
+    if (!(bus_v > 20.0f)) {
+        /* No bus to speak of: the resistor cannot take power either way. */
+        b->power_dem_w = 0.0f;
+        b->saturated = 0u;
+        return (w_err > 0.0f) ? 1.0f : 0.0f;
+    }
+
+    p_max = bus_v * bus_v / c->ballast_r_ohm;
+    unsat = feedforward_w + c->bal_kp * w_err + b->integ_w;
+    p = ecu_clampf(unsat, 0.0f, p_max);
+
+    if (!((unsat >= p_max) && (w_err > 0.0f)) && !((unsat <= 0.0f) && (w_err < 0.0f))) {
+        b->integ_w += c->bal_ki * w_err * c->dt_s;
+    }
+    b->integ_w = ecu_clampf(b->integ_w, -p_max, p_max);
+
+    b->power_dem_w = p;
+    b->saturated = (unsat >= p_max) ? 1u : 0u;
+    return p / p_max;
+}
 
 void ecu_loads_reset(ecu_loads_t *l, const ecu_config_t *c)
 {
@@ -25,25 +67,23 @@ void ecu_loads_reset(ecu_loads_t *l, const ecu_config_t *c)
     l->shed_ticks = 0u;
     l->cooldown_ticks = 0u;
     l->restore_ticks = 0u;
-    l->since_restore_ticks = TICKS_SATURATED;
+    l->since_restore_ticks = ECU_TICKS_SATURATED;
     l->restore_hold_ticks = ecu_ms_to_ticks(c, c->restore_hold_ms);
 }
 
-uint32_t ecu_loads_step(ecu_loads_t *l, const ecu_config_t *c,
-                        const ecu_governor_t *g, float rpm)
+uint32_t ecu_loads_step(ecu_loads_t *l, const ecu_config_t *c, uint32_t flow_limited,
+                        float spare_w, float rpm)
 {
     const uint32_t base_hold = ecu_ms_to_ticks(c, c->restore_hold_ms);
     const uint32_t max_hold = ecu_ms_to_ticks(c, c->restore_hold_max_ms);
     const uint32_t backoff_window = ecu_ms_to_ticks(c, c->restore_backoff_window_ms);
     uint32_t hard_low = (rpm < c->shed_hard_rpm) ? 1u : 0u;
-    uint32_t starved = ((g->flow_limited != 0u) && (rpm < (c->rpm_target - c->shed_err_rpm))) ? 1u : 0u;
+    uint32_t starved = ((flow_limited != 0u) && (rpm < (c->rpm_target - c->shed_err_rpm))) ? 1u : 0u;
 
     if (l->cooldown_ticks > 0u) {
         l->cooldown_ticks--;
     }
-    if (l->since_restore_ticks < TICKS_SATURATED) {
-        l->since_restore_ticks++;
-    }
+    l->since_restore_ticks = ecu_tick_up(l->since_restore_ticks);
 
     /* ---- shed --------------------------------------------------------- */
     l->shed_ticks = (starved != 0u) ? (l->shed_ticks + 1u) : 0u;
@@ -57,17 +97,14 @@ uint32_t ecu_loads_step(ecu_loads_t *l, const ecu_config_t *c,
         l->startup = 0u;
         if (l->since_restore_ticks < backoff_window) {
             /* The last reconnection did not hold: wait longer next time. */
-            l->restore_hold_ticks *= 2u;
-            if (l->restore_hold_ticks > max_hold) {
-                l->restore_hold_ticks = max_hold;
-            }
+            l->restore_hold_ticks = (l->restore_hold_ticks > (max_hold / 2u))
+                                  ? max_hold : (l->restore_hold_ticks * 2u);
         }
-        l->since_restore_ticks = TICKS_SATURATED;
+        l->since_restore_ticks = ECU_TICKS_SATURATED;
     }
 
     /* ---- reconnect ---------------------------------------------------- */
     if (l->n_enabled < (uint32_t)ECU_NUM_LOADS) {
-        float spare_w = (g->torque_max_nm - g->torque_dem_nm) * rpm * ECU_RPM_TO_RADS;
         float need_w = c->load_nominal_w[l->n_enabled] * c->restore_margin;
         uint32_t hold = (l->startup != 0u) ? ecu_ms_to_ticks(c, c->connect_interval_ms)
                                            : l->restore_hold_ticks;
@@ -86,26 +123,10 @@ uint32_t ecu_loads_step(ecu_loads_t *l, const ecu_config_t *c,
         l->startup = 0u;
         l->restore_ticks = 0u;
         /* Everything connected and holding: forget earlier back-off. */
-        if ((l->since_restore_ticks >= backoff_window) && (l->restore_hold_ticks != base_hold)) {
+        if (l->since_restore_ticks >= backoff_window) {
             l->restore_hold_ticks = base_hold;
         }
     }
 
     return (1u << l->n_enabled) - 1u;
-}
-
-/*
- * Dump resistor duty: zero inside the normal band, rising linearly to full
- * between dump_start_rpm and dump_full_rpm. It reacts within one control
- * period, which the air path cannot, and so takes the top off a load
- * rejection while the plenum empties.
- */
-float ecu_dump_duty(const ecu_config_t *c, float rpm)
-{
-    float span = c->dump_full_rpm - c->dump_start_rpm;
-
-    if ((rpm <= c->dump_start_rpm) || (span <= 0.0f)) {
-        return 0.0f;
-    }
-    return ecu_clampf((rpm - c->dump_start_rpm) / span, 0.0f, 1.0f);
 }

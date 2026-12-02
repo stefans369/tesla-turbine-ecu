@@ -23,7 +23,9 @@ def _parse_header(text: str):
     constants = {}
     for m in re.finditer(r"#define\s+(ECU_(?:FAULT|WARN)_\w+)\s+\(1u << (\d+)\)", text):
         constants[m.group(1)] = 1 << int(m.group(2))
-    for m in re.finditer(r"(ECU_STATE_\w+)\s*=\s*(\d+)", text):
+    for m in re.finditer(r"#define\s+(ECU_VALVE_\w+)\s+(\d+)", text):
+        constants[m.group(1)] = int(m.group(2))
+    for m in re.finditer(r"(ECU_(?:STATE|POLICY)_\w+)\s*=\s*(\d+)", text):
         constants[m.group(1)] = int(m.group(2))
 
     structs = {}
@@ -50,6 +52,14 @@ Inputs = _structs["ecu_inputs_t"]
 Outputs = _structs["ecu_outputs_t"]
 Config = _structs["ecu_config_t"]
 NUM_LOADS = _defines["ECU_NUM_LOADS"]
+NUM_VALVES = _defines["ECU_NUM_VALVES"]
+
+# Valve masks by position on the housing
+BOTTOM = 1 << CONST["ECU_VALVE_BOTTOM"]
+TOP = 1 << CONST["ECU_VALVE_TOP"]
+LEFT = 1 << CONST["ECU_VALVE_LEFT"]
+RIGHT = 1 << CONST["ECU_VALVE_RIGHT"]
+SYMMETRIC_PATTERNS = (0, BOTTOM, BOTTOM | TOP, BOTTOM | LEFT | RIGHT)
 
 STATE_NAMES = {v: k.replace("ECU_STATE_", "") for k, v in CONST.items() if k.startswith("ECU_STATE_")}
 FAULT_NAMES = {v: k.replace("ECU_FAULT_", "") for k, v in CONST.items() if k.startswith("ECU_FAULT_")}
@@ -58,6 +68,15 @@ WARN_NAMES = {v: k.replace("ECU_WARN_", "") for k, v in CONST.items() if k.start
 
 def fault_names(bits: int) -> list[str]:
     return [name for bit, name in sorted(FAULT_NAMES.items()) if bits & bit]
+
+
+def warning_names(bits: int) -> list[str]:
+    return [name for bit, name in sorted(WARN_NAMES.items()) if bits & bit]
+
+
+def valve_names(mask: int) -> str:
+    names = [n for n, bit in (("B", BOTTOM), ("T", TOP), ("L", LEFT), ("R", RIGHT)) if mask & bit]
+    return "+".join(names) if names else "none"
 
 
 def _load():
@@ -72,8 +91,8 @@ def _load():
     lib.ecu_default_config.argtypes = [ctypes.POINTER(Config)]
     lib.ecu_init.argtypes = [ctypes.c_void_p, ctypes.POINTER(Config)]
     lib.ecu_step.argtypes = [ctypes.c_void_p, ctypes.POINTER(Inputs), ctypes.POINTER(Outputs)]
-    lib.ecu_flow_fn_norm.argtypes = [ctypes.c_float]
-    lib.ecu_flow_fn_norm.restype = ctypes.c_float
+    lib.ecu_valve_pattern.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+    lib.ecu_valve_pattern.restype = ctypes.c_uint32
     for struct, fn in ((Inputs, lib.ecu_inputs_sizeof), (Outputs, lib.ecu_outputs_sizeof),
                        (Config, lib.ecu_config_sizeof)):
         if ctypes.sizeof(struct) != fn():
